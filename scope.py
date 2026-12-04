@@ -144,6 +144,7 @@ class Scope:
         self.cursor_x = [.3,.7]
         self.cursor_y = [.4,.6]
         self.drag = 0
+        self.pan_timer = None
         self.marker_drag = None
         self.trace_anchor = None
         self.scale = tk.StringVar()
@@ -822,6 +823,7 @@ class Scope:
         self.mode.set("Auto")
 
     def close(self):
+        self.end_drag(None)
         if self.setup_timer is not None:
             self.root.after_cancel(self.setup_timer)
         self.root.after_cancel(self.tick_timer)
@@ -1026,6 +1028,9 @@ class Scope:
         return min(1,max(0,(event.y-22)/max(1,self.canvas.winfo_height()-46)))
 
     def end_drag(self,event):
+        if self.pan_timer is not None:
+            self.root.after_cancel(self.pan_timer)
+            self.pan_timer=None
         self.marker_drag=None
         self.trace_anchor=None
 
@@ -1058,7 +1063,10 @@ class Scope:
                 return
             height=max(1,self.canvas.winfo_height()-46)
             center=22+height/2
-            if event.x<34:
+            if 10<=event.y<24 and 26<=event.x<=self.canvas.winfo_width()-18:
+                self.marker_drag="delay"
+                self.delay_anchor=(event.x,5-10*self.pre/self.span)
+            elif event.x<34:
                 choices=[i for i in self.record.channels if self.visible[i]]
                 if choices:
                     i=min(choices,key=lambda n:abs(event.y-center+self.positions[n]*height/8))
@@ -1069,8 +1077,6 @@ class Scope:
                 self.marker_drag="level"
             elif event.y<10:
                 self.marker_drag="overview"
-            elif event.y<24:
-                self.marker_drag="delay"
             elif event.y<=self.canvas.winfo_height()-24:
                 channel=self.trace_at(event.x,event.y)
                 if channel is not None and channel in self.record.channels:
@@ -1083,6 +1089,20 @@ class Scope:
         pos=self.cursor_fraction(event)
         self.drag=min(range(2),key=lambda i:abs(values[i]-pos))
         self.cursor_move(event)
+
+    def pan_marker(self,value):
+        low,high=self.delay_limits
+        self.delay.set(round(max(low,min(high,value)),1))
+        self.shift_record()
+
+    def pan_marker_edge(self,x,step):
+        self.pan_timer=None
+        previous=self.view_left
+        increment=max(1.,(self.delay_limits[1]-self.delay_limits[0])/100)
+        self.pan_marker(self.delay.get()+step*increment)
+        self.delay_anchor=(x,self.delay.get())
+        if self.view_left!=previous:
+            self.pan_timer=self.root.after(80,self.pan_marker_edge,x,step)
 
     def cursor_move(self,event):
         if self.cursor.get()=="Off":
@@ -1116,8 +1136,18 @@ class Scope:
                 self.delay.set(max(self.delay_limits[0],min(self.delay_limits[1],value)))
                 self.shift_record()
             elif self.marker_drag=="delay":
-                pos=(event.x-32)/max(1,self.canvas.winfo_width()-56)
-                self.delay.set(round(max(-3,min(3,(.5-pos)*10)),1))
+                if self.pan_timer is not None:
+                    self.root.after_cancel(self.pan_timer)
+                    self.pan_timer=None
+                x,delay=self.delay_anchor
+                if event.x==x:
+                    return
+                width=max(1,self.canvas.winfo_width()-56)
+                value=delay+10*(x-event.x)/width
+                self.pan_marker(value)
+                step=1 if event.x<=32 and event.x<x else -1 if event.x>=32+width and event.x>x else 0
+                if step:
+                    self.pan_timer=self.root.after(80,self.pan_marker_edge,event.x,step)
             return
         values=self.cursor_x if self.cursor.get()=="Time" else self.cursor_y
         values[self.drag]=self.cursor_fraction(event)
