@@ -37,6 +37,35 @@ class TimeZeroTest(unittest.TestCase):
             self.assertGreater(y3, max(y1, y2))
         return marker
 
+    def test_clear_and_arm(self):
+        panel = self.panel
+        raw = panel.record.raw[:2]
+        panel.toggle()
+        panel.device = Mock(actual_rate=1_250_000, trigger_index=2048)
+        panel.device.capture_edge.return_value = (raw, True, 0)
+        panel.single()
+        panel.acquire()
+        self.assertTrue(self.canvas.find_withtag("trace"))
+        before = panel.capture_setup()
+        count = panel.count
+        panel.device.capture_edge.return_value = None
+        panel.clear_and_arm()
+        panel.acquire()
+        self.assertEqual(panel.capture_setup(), before)
+        self.assertEqual(panel.indicator["text"], "ARMED")
+        self.assertFalse(panel.device.capture_edge.call_args.args[-1])
+        self.assertIsNone(panel.record)
+        self.assertFalse(self.canvas.find_withtag("trace"))
+        self.assertTrue(self.canvas.find_all())
+        self.assertFalse(panel.details.get())
+        self.assertTrue(all(not cell["text"] for row in panel.measures for cell in row))
+        panel.device.capture_edge.return_value = (raw, True, 0)
+        panel.acquire()
+        self.assertEqual(panel.state, "Stop")
+        self.assertEqual(panel.indicator["text"], "SINGLE DONE")
+        self.assertEqual(panel.count, count+1)
+        self.assertTrue(self.canvas.find_withtag("trace"))
+
     def test_triggered_record(self):
         wave = self.panel.record
         self.assertIsNotNone(wave.trigger_index)

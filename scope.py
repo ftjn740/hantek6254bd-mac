@@ -155,7 +155,7 @@ class Scope:
         top.pack(fill="x")
         self.label(top,"HANTEK",18,FG,True).pack(side="left")
         self.label(top,"  6254BD",16).pack(side="left")
-        for title,cmd in (("Acquire…",self.show_tools),("Save CSV",self.save),("Auto Scale",self.autoscale),("Single",self.single),("Run / Stop",self.toggle)):
+        for title,cmd in (("Acquire…",self.show_tools),("Save CSV",self.save),("Auto Scale",self.autoscale),("Clear & Arm",self.clear_and_arm),("Single",self.single),("Run / Stop",self.toggle)):
             key=self.button(top,title,cmd)
             key.pack(side="right",padx=3)
             if cmd==self.toggle:
@@ -309,11 +309,7 @@ class Scope:
         self.run_key.configure(text="■  Stop" if self.state == "Run" else "▶  Run")
         self.indicator.configure(text=self.state.upper())
         self.clear_analysis()
-        self.canvas.delete("all")
-        self.counter.configure(text="")
-        self.readout.configure(text="Waiting for capture")
-        self.details.set("")
-        self.window_info.set("")
+        self.clear_readings()
         for key in ARRAYS:
             setattr(self, key, list(setup[key]))
         self.ch = setup["ch"]
@@ -331,10 +327,6 @@ class Scope:
         self.delay_slider.configure(from_=self.delay_limits[0], to=self.delay_limits[1])
         self.delay.set(delay)
         self.gate_text.set(f"Measure · {self.region.get()}")
-        for cells in self.measures:
-            for cell in cells:
-                cell.configure(text="")
-                cell.grid_remove()
         self.foot.configure(text="Setup loaded")
 
     def install_setup_menu(self):
@@ -800,6 +792,27 @@ class Scope:
         self.run_key.configure(text="▶  Run" if self.state=="Stop" else "■  Stop")
         self.indicator.configure(text=self.state.upper())
 
+    def clear_readings(self):
+        self.stats = []
+        self.average_count = 1
+        self.counter.configure(text="")
+        self.readout.configure(text="Waiting for capture")
+        self.details.set("")
+        self.window_info.set("")
+        for cells in self.measures:
+            for cell in cells:
+                cell.configure(text="")
+                cell.grid_remove()
+
+    def clear_and_arm(self):
+        self.leave_replay()
+        self.end_drag(None)
+        self.record = self.frame = None
+        self.clear_readings()
+        self.single()
+        self.foot.configure(text=f"Waiting for hardware edge   ·   {self.source.get()}   "
+                                 f"{self.slope.get()}   {fmt(self.level.get(),'V')}")
+
     def single(self):
         self.leave_replay()
         self.new_arm()
@@ -1153,9 +1166,20 @@ class Scope:
         values[self.drag]=self.cursor_fraction(event)
         self.draw()
 
+    def draw_channel_marker(self,j,l,r,t,b,dy):
+        c=self.canvas
+        displayed_div=self.scales[j]*self.probes[j]
+        zero=(t+b)/2-self.positions[j]*dy
+        c.create_polygon(l-27,zero-7,l-12,zero-7,l-5,zero,l-12,zero+7,l-27,zero+7,fill=COLORS[j])
+        c.create_text(l-18,zero,text=str(j+1),fill=BG,font=("Helvetica",10,"bold"))
+        if j==self.source_index():
+            y=zero-self.level.get()/displayed_div*dy
+            if t<=y<=b:
+                c.create_polygon(r+1,y,r+8,y-7,r+21,y-7,r+21,y+7,r+8,y+7,fill="#eaaa5e")
+                c.create_text(r+14,y,text="T",fill=BG,font=("Helvetica",10,"bold"))
+        return zero
+
     def draw(self):
-        if self.frame is None:
-            return
         c=self.canvas
         c.delete("all")
         w,h=c.winfo_width(),c.winfo_height()
@@ -1163,8 +1187,6 @@ class Scope:
             return
         l,r,t,b=32,w-24,22,h-24
         dx,dy=(r-l)/10,(b-t)/8
-        sc,probes=self.record.scales,self.record.probes
-        div,pre=self.div,self.pre
         for j in range(11):
             x=l+j*dx
             c.create_line(x,t,x,b,fill=GRID)
@@ -1174,6 +1196,13 @@ class Scope:
         for j in range(51):
             x=l+j*dx/5
             c.create_line(x,(t+b)/2-2,x,(t+b)/2+2,fill=MUTED)
+        if self.frame is None:
+            for j,enabled in enumerate(self.visible):
+                if enabled:
+                    self.draw_channel_marker(j,l,r,t,b,dy)
+            return
+        sc,probes=self.record.scales,self.record.probes
+        div,pre=self.div,self.pre
         xt=l+pre/self.span*(r-l)
         bar_l=l+(r-l)*self.view_left/self.record.depth
         bar_r=l+(r-l)*(self.view_left+self.span)/self.record.depth
@@ -1196,14 +1225,7 @@ class Scope:
                 continue
             displayed_div=self.scales[j]*self.probes[j]
             divisions_per_code=sc[j]*probes[j]/(25*displayed_div)
-            zero=(t+b)/2-self.positions[j]*dy
-            c.create_polygon(l-27,zero-7,l-12,zero-7,l-5,zero,l-12,zero+7,l-27,zero+7,fill=COLORS[j])
-            c.create_text(l-18,zero,text=str(j+1),fill=BG,font=("Helvetica",10,"bold"))
-            if j==self.source_index():
-                y=zero-self.level.get()/displayed_div*dy
-                if t<=y<=b:
-                    c.create_polygon(r+1,y,r+8,y-7,r+21,y-7,r+21,y+7,r+8,y+7,fill="#eaaa5e")
-                    c.create_text(r+14,y,text="T",fill=BG,font=("Helvetica",10,"bold"))
+            zero=self.draw_channel_marker(j,l,r,t,b,dy)
             def trace(samples,start,color,tags=()):
                 points=[]
                 first=max(0,math.ceil(start-1e-9))
